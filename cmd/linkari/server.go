@@ -707,7 +707,28 @@ func (s *Server) handleSources(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(s.registry.HealthSnapshot())
+	snapshots := s.registry.HealthSnapshot()
+	// FDD F3: enrich YouTube sources with the resolved OAuth slot and keyedBy.
+	if s.queue != nil {
+		for i := range snapshots {
+			var configured string
+			switch snapshots[i].Name {
+			case "yt_watch_later":
+				configured = resolveSourceSlot(&s.serverConfig, "watch_later")
+			case "yt_liked":
+				configured = resolveSourceSlot(&s.serverConfig, "liked")
+			case "yt_monitored":
+				configured = "default"
+			default:
+				continue
+			}
+			if res := resolveYouTubeSlot(s.queue, configured); res.Resolved {
+				snapshots[i].ResolvedSlot = res.Slot
+				snapshots[i].KeyedBy = res.KeyedBy
+			}
+		}
+	}
+	json.NewEncoder(w).Encode(snapshots)
 }
 
 func (s *Server) handleActions(w http.ResponseWriter, r *http.Request) {

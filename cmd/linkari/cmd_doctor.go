@@ -503,6 +503,14 @@ Exit code: 0 if all checks are ✓ or ⚠; 1 if any check is ✗.`,
 									fmt.Sprintf("slot '%s' token error (%s) - run: linkari auth youtube --slot %s", slot, errClass, slot)))
 							} else {
 								addCheck(okCheck(checkName, fmt.Sprintf("slot '%s' refreshes successfully", slot)))
+								// FDD F3: report how the sync path resolves this slot.
+								res := resolveYouTubeSlot(q, slot)
+								if res.Resolved {
+									addCheck(okCheck(
+										fmt.Sprintf("youtube_slot_resolution[slot=%s]", slot),
+										fmt.Sprintf("slot '%s' resolves to '%s' (keyedBy: %s)", slot, res.Slot, res.KeyedBy),
+									))
+								}
 								// EPIC-184 F4: report how the slot token was obtained.
 								var src string
 								q.db.QueryRow(`SELECT COALESCE(source,'cli') FROM youtube_oauth_slots WHERE user_id=1 AND slot_name=?`, slot).Scan(&src)
@@ -524,7 +532,14 @@ Exit code: 0 if all checks are ✓ or ⚠; 1 if any check is ✗.`,
 						addCheck(failCheck("youtube_oauth", fmt.Sprintf("open queue db: %v", err)))
 					} else {
 						checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-						ts, err := youtubeTokenSource(checkCtx, "default", q, serverCfg.GoogleClientID, serverCfg.GoogleClientSecret)
+						// FDD F3: doctor reports the same delegated-slot resolution the
+						// sync path uses (operator slot first, then user-delegated fallback).
+						slotRes := resolveYouTubeSlot(q, "default")
+						slotDesc := "default"
+						if slotRes.Resolved {
+							slotDesc = fmt.Sprintf("slot '%s' (keyedBy: %s)", slotRes.Slot, slotRes.KeyedBy)
+						}
+						ts, err := youtubeTokenSourceForResolution(checkCtx, slotRes, q, serverCfg.GoogleClientID, serverCfg.GoogleClientSecret)
 						if err != nil {
 							addCheck(failCheck("youtube_oauth", fmt.Sprintf("%v  -  run `linkari auth youtube`", err)))
 						} else if _, err := ts.Token(); err != nil {
@@ -532,9 +547,9 @@ Exit code: 0 if all checks are ✓ or ⚠; 1 if any check is ✗.`,
 							if remediation == "" {
 								remediation = "check Google OAuth client configuration and network access"
 							}
-							addCheck(failCheck("youtube_oauth", fmt.Sprintf("%s: %v  -  %s", errClass, err, remediation)))
+							addCheck(failCheck("youtube_oauth", fmt.Sprintf("%s (%s): %v  -  %s", errClass, slotDesc, err, remediation)))
 						} else {
-							addCheck(okCheck("youtube_oauth", "stored YouTube credential refreshes successfully"))
+							addCheck(okCheck("youtube_oauth", fmt.Sprintf("resolved YouTube credential %s refreshes successfully", slotDesc)))
 						}
 						cancel()
 						_ = q.Close()

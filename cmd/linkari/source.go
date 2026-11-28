@@ -50,6 +50,9 @@ type SourceHealth struct {
 	LastCompleteAt *time.Time `json:"last_complete_at,omitempty"`
 	ErrorCount     int64      `json:"error_count"`
 	ItemsEnqueued  int64      `json:"items_enqueued"`
+	// FDD F3: YouTube delegated-slot resolution surface (MultiAccountOAuth F4).
+	ResolvedSlot string `json:"resolved_slot,omitempty"`
+	KeyedBy      string `json:"keyed_by,omitempty"` // "operator" or "user_delegated"
 }
 
 // sourceHealthRecord tracks live health state for one source.

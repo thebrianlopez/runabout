@@ -67,7 +67,18 @@ func syncLikedVideosAsync(profile string, slot string, q *Queue, events *EventLo
 		})
 	}
 
-	ts, err := youtubeTokenSourceForSlot(ctx, slot, 1, q, clientID, clientSecret)
+	// FDD F3: delegated-slot fallback. Operator slot first, then newest
+	// user-delegated (android-delivered) slot. Never poll with an empty token.
+	slotRes := resolveYouTubeSlot(q, slot)
+	slog.Info("syncLikedVideosAsync: slot resolution",
+		"event_type", "youtube_slot_resolution",
+		"source", "yt_liked",
+		"configured_slot", slot,
+		"resolved_slot", slotRes.Slot,
+		"keyed_by", slotRes.KeyedBy,
+		"resolved", slotRes.Resolved,
+	)
+	ts, err := youtubeTokenSourceForResolution(ctx, slotRes, q, clientID, clientSecret)
 	if err != nil {
 		if isSQLErrNoRows(err) {
 			slog.Warn(
@@ -79,9 +90,10 @@ func syncLikedVideosAsync(profile string, slot string, q *Queue, events *EventLo
 			)
 			if events != nil {
 				_ = events.Emit("source_disabled", map[string]interface{}{
-					"source": "yt_liked",
-					"slot":   slot,
-					"reason": "slot_no_token",
+					"source":   "yt_liked",
+					"slot":     slot,
+					"reason":   "slot_no_token",
+					"keyed_by": slotRes.KeyedBy,
 				})
 			}
 			return

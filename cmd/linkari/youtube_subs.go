@@ -226,8 +226,41 @@ func watchSubscriptionsAsync(profile string, q *Queue, events *EventLogger, clie
 		})
 	}
 
-	ts, err := youtubeTokenSource(ctx, profile, q, clientID, clientSecret)
+	// FDD F3: delegated-slot fallback. The 'default' operator slot first, then
+	// newest user-delegated (android-delivered) slot. Never poll with an empty
+	// token; keep youtube_auth_missing / slot_no_token semantics when nothing
+	// resolves.
+	slotRes := resolveYouTubeSlot(q, "default")
+	slog.Info("watchSubscriptionsAsync: slot resolution",
+		"event_type", "youtube_slot_resolution",
+		"source", "yt_monitored",
+		"configured_slot", "default",
+		"resolved_slot", slotRes.Slot,
+		"keyed_by", slotRes.KeyedBy,
+		"resolved", slotRes.Resolved,
+	)
+	ts, err := youtubeTokenSourceForResolution(ctx, slotRes, q, clientID, clientSecret)
 	if err != nil {
+		if isSQLErrNoRows(err) {
+			slog.Warn(
+				"watchSubscriptionsAsync: slot has no token",
+				"event_type", "source_disabled",
+				"source", "yt_monitored",
+				"slot", "default",
+				"reason", "slot_no_token",
+				"error_class", "youtube_auth_missing",
+			)
+			if events != nil {
+				_ = events.Emit("source_disabled", map[string]interface{}{
+					"source":      "yt_monitored",
+					"slot":        "default",
+					"reason":      "slot_no_token",
+					"keyed_by":    slotRes.KeyedBy,
+					"error_class": "youtube_auth_missing",
+				})
+			}
+			return err
+		}
 		slog.Warn(
 			"watchSubscriptionsAsync: auth error",
 			"event_type", "subscriptions_api_error",
