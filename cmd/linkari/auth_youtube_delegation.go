@@ -107,11 +107,16 @@ func (s *Server) handleYouTubeAuth(w http.ResponseWriter, r *http.Request) {
 	// Decode request body.
 	var req youTubeAuthRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		slog.WarnContext(ctx, "youtube delegation request body undecodable",
+			"event_type", "youtube_delegation_request",
+			"stage", "decode_body_failed", "user_id", userID, "error_class", "bad_request")
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 	if req.ServerAuthCode == "" {
-		slog.WarnContext(ctx, "youtube_delegation_missing_code", "user_id", userID)
+		slog.WarnContext(ctx, "youtube delegation request missing server auth code",
+			"event_type", "youtube_delegation_request",
+			"stage", "missing_code", "user_id", userID, "error_class", "bad_request")
 		writeError(w, http.StatusBadRequest, "missing_server_auth_code")
 		return
 	}
@@ -119,6 +124,10 @@ func (s *Server) handleYouTubeAuth(w http.ResponseWriter, r *http.Request) {
 	if slot == "" {
 		slot = "personal"
 	}
+	slog.InfoContext(ctx, "youtube delegation request received",
+		"event_type", "youtube_delegation_request",
+		"stage", "received", "user_id", userID, "slot", slot,
+		"code_len", len(req.ServerAuthCode))
 
 	// Exchange serverAuthCode → refresh_token (server-to-server, no browser redirect).
 	exchanger := s.authCodeExchanger
@@ -127,6 +136,8 @@ func (s *Server) handleYouTubeAuth(w http.ResponseWriter, r *http.Request) {
 	}
 	refreshToken, expiresAt, err := exchanger.Exchange(ctx, req.ServerAuthCode, s.googleClientID, s.googleClientSecret)
 	if err != nil {
+		// stage=exchange_failed is the Google side failing; the auth code was
+		// delivered and non-empty, so client consent succeeded.
 		slog.ErrorContext(ctx, "youtube_delegation_exchange_failed",
 			"slot", slot, "user_id", userID, "detail", err.Error())
 		w.Header().Set("Content-Type", "application/json")
@@ -137,6 +148,10 @@ func (s *Server) handleYouTubeAuth(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	slog.InfoContext(ctx, "youtube delegation auth code exchanged",
+		"event_type", "youtube_delegation_request",
+		"stage", "exchanged", "user_id", userID, "slot", slot,
+		"expires_at", expiresAt, "refresh_token_len", len(refreshToken))
 
 	// Store in youtube_oauth_slots with source="android".
 	existing, _, _ := s.queue.GetYouTubeSlotToken(userID, slot)
@@ -158,4 +173,8 @@ func (s *Server) handleYouTubeAuth(w http.ResponseWriter, r *http.Request) {
 		"slot":   slot,
 		"status": "stored",
 	})
+	slog.InfoContext(ctx, "youtube delegation complete",
+		"event_type", "youtube_delegation_request",
+		"stage", "completed", "user_id", userID, "slot", slot,
+		"had_previous_token", existing != "")
 }

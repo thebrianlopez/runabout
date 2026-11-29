@@ -241,6 +241,11 @@ func youtubeTokenSource(ctx context.Context, profile string, q *Queue, clientID,
 func youtubeTokenSourceWithExchanger(ctx context.Context, profile string, q *Queue, clientID, clientSecret string, exchanger youtubeTokenExchanger) (oauth2.TokenSource, error) {
 	refreshToken, expiresAt, err := q.GetYouTubeRefreshToken(profile)
 	if err != nil {
+		slog.Warn("youtube auth lookup failed",
+			"event_type", "youtube_auth_lookup_failed",
+			"profile", profile, "error_class", "youtube_auth_missing",
+			"error", err.Error(),
+			"hint", "lookup error (not just absent row); check users table for this profile")
 		return nil, fmt.Errorf("youtube_auth_missing: %w", err)
 	}
 	if refreshToken == "" {
@@ -268,6 +273,10 @@ func youtubeTokenSourceWithExchanger(ctx context.Context, profile string, q *Que
 				slog.Warn("youtube token revoked", "event_type", "youtube_token_revoked", "profile", profile, "error_class", "youtube_token_revoked")
 				return nil, errors.New("youtube_token_revoked")
 			}
+			slog.Warn("youtube token refresh failed",
+				"event_type", "youtube_token_refresh_failed",
+				"profile", profile, "error_class", "youtube_token_refresh_failed",
+				"error", err.Error())
 			return nil, err
 		}
 		_ = newTok

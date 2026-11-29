@@ -16,6 +16,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"log/slog"
 
 	"golang.org/x/oauth2"
 )
@@ -49,6 +50,10 @@ func resolveYouTubeSlot(q *Queue, slot string) YouTubeSlotResolution {
 	}
 	// (a) Operator-configured slot.
 	if token, _, err := q.GetYouTubeSlotToken(1, slot); err == nil && token != "" {
+		slog.Debug("youtube slot resolved to operator credential",
+			"event_type", "youtube_slot_unresolved_diag",
+			"configured_slot", slot, "resolved_slot", slot,
+			"keyed_by", SlotKeyedByOperator, "resolved", true)
 		return YouTubeSlotResolution{Slot: slot, KeyedBy: SlotKeyedByOperator, UserID: 1, Resolved: true}
 	}
 	// (b) Newest user-delegated slot (android POST /auth/youtube).
@@ -59,6 +64,19 @@ func resolveYouTubeSlot(q *Queue, slot string) YouTubeSlotResolution {
 		 ORDER BY updated_at DESC, id DESC LIMIT 1`,
 	).Scan(&res.UserID, &res.Slot)
 	if err != nil {
+		// Nothing resolved. Emit a one-shot diagnostic distinguishing the two
+		// operator-facing causes: no delegated row was ever stored, versus a
+		// row exists but holds an empty token. Counts cover all non-cli rows
+		// regardless of slot, so a slot-name mismatch still shows up here.
+		var total, delegated int
+		_ = q.db.QueryRow(`SELECT COUNT(*),
+			SUM(CASE WHEN COALESCE(source,'cli') != 'cli' AND refresh_token != '' THEN 1 ELSE 0 END)
+			FROM youtube_oauth_slots`).Scan(&total, &delegated)
+		slog.Warn("youtube slot resolution found no usable token",
+			"event_type", "youtube_slot_unresolved_diag",
+			"configured_slot", slot, "error_class", "slot_no_token",
+			"total_slot_rows", total, "usable_delegated_rows", delegated,
+			"hint", "usable_delegated_rows=0 means POST /auth/youtube never stored a token (or store failed); rows>0 but still unresolved means empty/CLI-only tokens")
 		return YouTubeSlotResolution{}
 	}
 	res.KeyedBy = SlotKeyedByUserDelegated
