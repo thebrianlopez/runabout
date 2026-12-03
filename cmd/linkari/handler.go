@@ -273,6 +273,13 @@ func NewRouterFromConfig(tmux *TmuxRunner, cfg *Config, debug bool) *Router {
 	}
 	if cfg != nil {
 		r.dispatchBackend = cfg.Server.DispatchBackend
+		// POMO PERSONAL_20261202T234106Z (linkari-k3s-transcript-persistence-gap):
+		// without this, r.serverConfig stayed zero on the scoring path
+		// (Server.scoringDepsFn reads Router.serverConfig, not Server.serverConfig),
+		// so [server] transcripts_dir was silently ignored for /share URL and
+		// document scoring and transcripts landed on the ephemeral container
+		// fallback path instead of the configured directory.
+		r.serverConfig = &cfg.Server
 	}
 	r.loadConfig(cfg)
 
