@@ -5,10 +5,15 @@ package main
 // refresh_token via server-to-server POST to Google's token endpoint, and stores
 // the credential in youtube_oauth_slots keyed by the authenticated user_id.
 //
-// The redirect_uri for Android serverAuthCode flows is "postmessage" — a Google-
-// specified sentinel value, not a real URL. The GCP OAuth client must be type
-// "Android" (matched by package name + SHA-1 at runtime); the web-application
-// client is used only for the server-side token exchange.
+// An Android serverAuthCode is minted by the native Google Sign-In flow, which
+// uses no browser redirect. The token exchange must therefore send an EMPTY
+// redirect_uri: Google rejects "postmessage" (the JavaScript/Web SDK sentinel)
+// for native codes with `400 redirect_uri_mismatch`. Observed live 2026-12-04
+// against the linkari k3s deployment.
+//
+// The GCP OAuth client must be type "Android" (matched by package name + SHA-1
+// at runtime); the web-application client is used only for the server-side
+// token exchange.
 
 import (
 	"context"
@@ -32,14 +37,24 @@ type serverAuthCodeExchanger interface {
 // googleAuthCodeExchanger is the production implementation of serverAuthCodeExchanger.
 type googleAuthCodeExchanger struct{}
 
-func (g *googleAuthCodeExchanger) Exchange(ctx context.Context, code, clientID, clientSecret string) (string, int64, error) {
-	vals := url.Values{
+// tokenExchangeForm builds the form body for the authorization_code exchange.
+// Kept as a pure function so the redirect_uri contract (empty for native codes)
+// is unit-testable without a network round trip.
+func tokenExchangeForm(code, clientID, clientSecret string) url.Values {
+	return url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},
 		"client_id":     {clientID},
 		"client_secret": {clientSecret},
-		"redirect_uri":  {"postmessage"}, // Google sentinel for Android serverAuthCode flows
+		// Empty, not "postmessage": the code came from the native Android SDK,
+		// which performs no browser redirect. Any non-empty value that is not a
+		// registered redirect URI returns 400 redirect_uri_mismatch.
+		"redirect_uri": {""},
 	}
+}
+
+func (g *googleAuthCodeExchanger) Exchange(ctx context.Context, code, clientID, clientSecret string) (string, int64, error) {
+	vals := tokenExchangeForm(code, clientID, clientSecret)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"https://oauth2.googleapis.com/token",

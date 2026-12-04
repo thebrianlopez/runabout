@@ -231,3 +231,25 @@ func TestYouTubeDelegation_CT8_SourceColumn(t *testing.T) {
 	assert.Equal(t, "android", androidSrc)
 	assert.Equal(t, "cli", cliSrc)
 }
+
+// CT-9: the token exchange form must carry an EMPTY redirect_uri.
+//
+// The Android SDK serverAuthCode flow performs no browser redirect. Sending
+// "postmessage" (the JavaScript/Web SDK sentinel) makes Google answer
+// `400 redirect_uri_mismatch`, which the server surfaces as HTTP 502 and the
+// client reports as youtube_delegation_server_error. Regression observed live
+// on 2026-12-04 against the k3s deployment.
+func TestYouTubeDelegation_CT9_ExchangeFormUsesEmptyRedirectURI(t *testing.T) {
+	form := tokenExchangeForm("code-ct9", "web-client-id", "web-client-secret")
+
+	assert.Equal(t, "authorization_code", form.Get("grant_type"))
+	assert.Equal(t, "code-ct9", form.Get("code"))
+	assert.Equal(t, "web-client-id", form.Get("client_id"))
+	assert.Equal(t, "web-client-secret", form.Get("client_secret"))
+
+	_, present := form["redirect_uri"]
+	assert.True(t, present, "redirect_uri must be sent explicitly, as an empty value")
+	assert.Equal(t, "", form.Get("redirect_uri"))
+	assert.NotEqual(t, "postmessage", form.Get("redirect_uri"),
+		"postmessage is the Web SDK sentinel and triggers redirect_uri_mismatch for native codes")
+}
