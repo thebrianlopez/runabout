@@ -626,6 +626,10 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /auth/google", s.handleAuthGoogle)
 	mux.HandleFunc("POST /auth/invite", s.handleAuthInvite)
 	mux.HandleFunc("POST /auth/bluesky", s.handleAuthBluesky) // EPIC-013 M4
+	// EPIC-184 F1 / POMO youtube-delegation-route-unregistered: the handler was
+	// implemented at a436e7f but never wired here, so POST /auth/youtube 404'd
+	// on every release and Android serverAuthCode delegation silently failed.
+	mux.HandleFunc("POST /auth/youtube", s.handleYouTubeAuth)
 	mux.HandleFunc("POST /admin/invite", s.handleAdminInvite)
 	mux.HandleFunc("POST /telemetry", s.handleTelemetry)
 	// EPIC-018 M5: Watch Later sync trigger.
