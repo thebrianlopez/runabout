@@ -154,6 +154,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Register binfmt so the linux/arm64 image can be executed for the
+      # yt-dlp presence check below.
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -191,6 +196,24 @@ jobs:
           tags: |
             ${{ secrets.ECR_REGISTRY }}/linkari:${{ github.ref_name }}
             ${{ secrets.ECR_REGISTRY }}/linkari:latest
+
+      # Guard: the YouTube pipeline shells out to yt-dlp. A release image
+      # without it silently dead-letters every YouTube share
+      # (yt_dlp_terminal_failed), so fail the release instead of shipping it.
+      - name: Verify image ships yt-dlp
+        run: |
+          docker buildx build \
+            --platform linux/arm64 \
+            --file cmd/linkari/Dockerfile.release \
+            --tag linkari-release-verify:local \
+            --load \
+            /tmp/linkari-bin
+          echo "yt-dlp: $(docker run --rm --platform linux/arm64 \
+            --entrypoint /usr/local/bin/yt-dlp \
+            linkari-release-verify:local --version)"
+          docker run --rm --platform linux/arm64 \
+            --entrypoint /linkari linkari-release-verify:local --help >/dev/null \
+            && echo "linkari binary: ok"
 
   apk-repo:
     needs: release

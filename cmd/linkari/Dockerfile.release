@@ -1,4 +1,54 @@
-FROM gcr.io/distroless/static-debian12:nonroot
+# syntax=docker/dockerfile:1
+
+# Release image for the linkari server.
+#
+# Includes yt-dlp: the YouTube pipeline shells out to it for subtitle
+# extraction and audio download (EPIC-009). Without the binary every YouTube
+# share dies with `yt_dlp_terminal_failed: yt-dlp not found at "yt-dlp"`.
+#
+# Two constraints shape this file:
+#   1. The yt-dlp standalone release binary is glibc-linked, so the final
+#      stage cannot be distroless "static". It uses distroless "base".
+#   2. yt-dlp is a PyInstaller onefile build: it unpacks itself into $TMPDIR
+#      at startup, so the container needs a writable /tmp. The k8s deployment
+#      mounts an emptyDir there (see infra/k8s/deployment.yaml).
+#
+# yt-dlp goes stale fast and YouTube starts returning HTTP 403 to old builds
+# (see cmd_doctor.go ytdlpReleasesURL staleness check), so the default arg
+# intentionally tracks the newest release at build time. Pin YTDLP_RELEASE to
+# freeze a specific build.
+
+# --- stage 1: fetch the standalone yt-dlp binary for the target arch --------
+FROM debian:bookworm-slim AS ytdlp
+
+ARG TARGETARCH
+ARG YTDLP_RELEASE=latest
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+      amd64) asset="yt-dlp_linux" ;; \
+      arm64) asset="yt-dlp_linux_aarch64" ;; \
+      *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /usr/local/bin/yt-dlp \
+      "https://github.com/yt-dlp/yt-dlp/releases/${YTDLP_RELEASE}/download/${asset}"; \
+    chmod 0755 /usr/local/bin/yt-dlp; \
+    /usr/local/bin/yt-dlp --version \
+      || echo "note: yt-dlp could not execute in this builder (no binfmt emulation for ${TARGETARCH}); the CI verify step runs it under QEMU instead"
+
+# --- stage 2: runtime ------------------------------------------------------
+# distroless base-debian12 provides glibc, ca-certificates, and tzdata, which
+# the yt-dlp binary needs. No shell, so keep the entrypoint argv-form only.
+FROM gcr.io/distroless/base-debian12:nonroot
+
+# /usr/local/bin is already on the distroless PATH, so the default
+# ytdlp_path ("yt-dlp") resolves without config changes.
+COPY --from=ytdlp /usr/local/bin/yt-dlp /usr/local/bin/yt-dlp
+
 COPY linkari /linkari
 EXPOSE 8080 443
 ENTRYPOINT ["/linkari", "serve"]

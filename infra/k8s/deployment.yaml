@@ -83,6 +83,13 @@ spec:
             - name: linkari-state
               mountPath: /root/.local/state/linkari
 
+            # Scratch space. yt-dlp is a PyInstaller onefile binary: it unpacks
+            # itself into $TMPDIR on every invocation, and the YouTube pipeline
+            # also calls os.MkdirTemp("", "linkari-yt-*") for subtitle files.
+            # Without a writable /tmp every YouTube share fails immediately.
+            - name: tmp
+              mountPath: /tmp
+
           # TCP liveness avoids the shield header requirement that HTTP probes
           # would trigger (shield.mode: enforce rejects headerless requests).
           livenessProbe:
@@ -138,4 +145,8 @@ spec:
 
         # Ephemeral XDG state: recreated on each start.
         - name: linkari-state
+          emptyDir: {}
+
+        # Writable /tmp for yt-dlp unpack and subtitle scratch files.
+        - name: tmp
           emptyDir: {}
