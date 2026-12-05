@@ -18,6 +18,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -83,12 +84,20 @@ func (g *googleAuthCodeExchanger) Exchange(ctx context.Context, code, clientID, 
 		return "", 0, fmt.Errorf("parse token response: %w", err)
 	}
 	if tok.RefreshToken == "" {
-		return "", 0, fmt.Errorf("token exchange returned no refresh_token")
+		// Google issues a refresh_token only on the first authorization for a
+		// given user+client. A repeat consent returns 200 with no refresh_token:
+		// the existing slot is still valid, so this is not an error. Reported as
+		// a sentinel so the handler can return already_authorized (EPIC-184).
+		return "", 0, errNoRefreshToken
 	}
 
 	expiresAt := time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second).Unix()
 	return tok.RefreshToken, expiresAt, nil
 }
+
+// errNoRefreshToken marks a token exchange that succeeded but returned no
+// refresh_token because Google already issued one for this user+client.
+var errNoRefreshToken = errors.New("token exchange returned no refresh_token")
 
 // youTubeAuthRequest is the JSON body for POST /auth/youtube.
 type youTubeAuthRequest struct {
@@ -151,6 +160,21 @@ func (s *Server) handleYouTubeAuth(w http.ResponseWriter, r *http.Request) {
 	}
 	refreshToken, expiresAt, err := exchanger.Exchange(ctx, req.ServerAuthCode, s.googleClientID, s.googleClientSecret)
 	if err != nil {
+		// Retry tap after a successful earlier authorization: Google returns 200
+		// with no refresh_token, and the stored slot is still valid. Return 200
+		// already_authorized instead of surfacing a failure to the client.
+		if errors.Is(err, errNoRefreshToken) {
+			if existingToken, _, tokErr := s.queue.GetYouTubeSlotToken(userID, slot); tokErr == nil && existingToken != "" {
+				slog.InfoContext(ctx, "youtube_delegation_already_authorized",
+					"slot", slot, "user_id", userID)
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(map[string]string{
+					"slot":   slot,
+					"status": "already_authorized",
+				})
+				return
+			}
+		}
 		// stage=exchange_failed is the Google side failing; the auth code was
 		// delivered and non-empty, so client consent succeeded.
 		slog.ErrorContext(ctx, "youtube_delegation_exchange_failed",

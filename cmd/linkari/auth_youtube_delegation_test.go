@@ -135,6 +135,44 @@ func TestYouTubeDelegation_CT4_ExchangeFailed(t *testing.T) {
 	assert.Contains(t, resp["detail"], "invalid_grant")
 }
 
+// CT-10: repeat tap with no refresh_token from Google, but a valid stored slot
+// → 200 already_authorized, existing token left untouched.
+func TestYouTubeDelegation_CT10_NoRefreshToken_ExistingSlot_AlreadyAuthorized(t *testing.T) {
+	exchanger := &fakeAuthCodeExchanger{err: errNoRefreshToken}
+	srv, session, userID := setupDelegationServer(t, exchanger)
+	require.NoError(t, srv.queue.SetYouTubeSlotTokenWithSource(userID, "personal", "rt-first", 9999999999, "android"))
+
+	rr := postYouTubeAuth(t, srv, session, map[string]string{
+		"server_auth_code": "code-ct10",
+		"slot":             "personal",
+	})
+	assert.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	var resp map[string]string
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
+	assert.Equal(t, "already_authorized", resp["status"])
+	assert.Equal(t, "personal", resp["slot"])
+
+	rt, exp, err := srv.queue.GetYouTubeSlotToken(userID, "personal")
+	require.NoError(t, err)
+	assert.Equal(t, "rt-first", rt)
+	assert.Equal(t, int64(9999999999), exp)
+}
+
+// CT-11: no refresh_token from Google and no stored slot → 502 (no slot to fall
+// back on, the client must retry the consent flow).
+func TestYouTubeDelegation_CT11_NoRefreshToken_NoSlot_ExchangeFailed(t *testing.T) {
+	exchanger := &fakeAuthCodeExchanger{err: errNoRefreshToken}
+	srv, session, _ := setupDelegationServer(t, exchanger)
+
+	rr := postYouTubeAuth(t, srv, session, map[string]string{
+		"server_auth_code": "code-ct11",
+		"slot":             "personal",
+	})
+	assert.Equal(t, http.StatusBadGateway, rr.Code)
+	assert.Contains(t, rr.Body.String(), "token_exchange_failed")
+}
+
 // CT-5: token stored via handler is retrievable via GetYouTubeSlotToken.
 func TestYouTubeDelegation_CT5_TokenRoundtrip(t *testing.T) {
 	exchanger := &fakeAuthCodeExchanger{refreshToken: "rt-ct5", expiresAt: 1234567890}
