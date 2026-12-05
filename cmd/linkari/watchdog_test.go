@@ -573,3 +573,36 @@ func TestWatchdog_ReplayedRow_StaleRelayedAt_Flagged(t *testing.T) {
 		t.Errorf("stale replayed row: got error_reason=%q, want scoring_timeout", reason)
 	}
 }
+
+// TestRelayedWatchdog_TranscribingAudio_Skipped verifies a stale relayed row
+// with progress=transcribing_audio (whisper in flight) is left alone, while
+// other stale rows - including ones stuck in other progress states - are still
+// failed with scoring_timeout.
+func TestRelayedWatchdog_TranscribingAudio_Skipped(t *testing.T) {
+	q, events, eventsPath := newWatchdogTestEnv(t)
+
+	transcribing := enqueueRelayedWithAge(t, q, "https://whisper.test", "eng", 30*time.Minute)
+	extracting := enqueueRelayedWithAge(t, q, "https://extracting.test", "eng", 30*time.Minute)
+	noProgress := enqueueRelayedWithAge(t, q, "https://plain.test", "eng", 30*time.Minute)
+	if err := q.SetProgress(transcribing, progressTranscribingAudio); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.SetProgress(extracting, "extracting"); err != nil {
+		t.Fatal(err)
+	}
+
+	w := NewRelayedWatchdog(q, events, defaultTestCfg())
+	w.sweepOnce(time.Now(), defaultTestCfg())
+
+	if status, reason := getStatus(t, q, transcribing); status != "relayed" || reason != "" {
+		t.Errorf("transcribing row: got (%q, %q), want (relayed, \"\")", status, reason)
+	}
+	for name, id := range map[string]int64{"extracting": extracting, "no-progress": noProgress} {
+		if status, reason := getStatus(t, q, id); status != "failed" || reason != "scoring_timeout" {
+			t.Errorf("%s row: got (%q, %q), want (failed, scoring_timeout)", name, status, reason)
+		}
+	}
+	if evs := readEvents(t, eventsPath); len(evs) != 2 {
+		t.Errorf("expected 2 timeout events, got %d", len(evs))
+	}
+}

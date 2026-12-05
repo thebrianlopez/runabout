@@ -855,6 +855,31 @@ func (q *Queue) EnqueueAudioRetry(id int64, retryCount int) error {
 	return err
 }
 
+// EnqueueRateLimitedRetry resets a row whose YouTube subtitle download hit
+// HTTP 429 to pending, deferring the replay loop by delay via retry_after.
+// retryCount is the new total 429 retry count (1-based). It shares retry_count
+// with the audio path; ClearRateLimitRetries resets it once the 429 clears.
+func (q *Queue) EnqueueRateLimitedRetry(id int64, retryCount int, delay time.Duration) error {
+	retryAfter := time.Now().Unix() + int64(delay.Seconds())
+	_, err := q.db.Exec(
+		"UPDATE queue SET status='pending', retry_count=?, retry_after=?, error_reason=? WHERE id=?",
+		retryCount, retryAfter, errReasonYTRateLimited, id,
+	)
+	return err
+}
+
+// ClearRateLimitRetries undoes the bookkeeping of EnqueueRateLimitedRetry once
+// subtitle extraction gets a non-429 answer, so the stale retry_count does not
+// eat the audio-fallback retry budget. No-op for rows not rate limited.
+func (q *Queue) ClearRateLimitRetries(id int64) {
+	if _, err := q.db.Exec(
+		"UPDATE queue SET retry_count=0, retry_after=0, error_reason='' WHERE id=? AND error_reason=?",
+		id, errReasonYTRateLimited,
+	); err != nil {
+		slog.Warn("clear rate limit retries failed", "row_id", id, "error", err)
+	}
+}
+
 // SetContentWarning writes the content_warning field on a queue row.
 // Called by scoreAsync when LiteParse returns an error (EPIC-102).
 func (q *Queue) SetContentWarning(id int64, warning string) error {
@@ -901,6 +926,9 @@ type TimedOutRelayed struct {
 // old queued_at from being falsely flagged as stuck while they are actively
 // scoring. See EPIC-055 for the original known bug with queued_at only.
 //
+// Rows whose progress is progressTranscribingAudio are skipped (logged at DEBUG);
+// every other progress state is still selected.
+//
 // EPIC-055 M1.
 func (q *Queue) SelectStuckRelayed(now time.Time, maxAge time.Duration) ([]TimedOutRelayed, error) {
 	if maxAge <= 0 {
@@ -908,7 +936,7 @@ func (q *Queue) SelectStuckRelayed(now time.Time, maxAge time.Duration) ([]Timed
 	}
 	cutoff := now.Add(-maxAge).UTC().Format(time.RFC3339)
 	rows, err := q.db.Query(
-		`SELECT id, url, COALESCE(profile,''), queued_at, COALESCE(relayed_at,'')
+		`SELECT id, url, COALESCE(profile,''), queued_at, COALESCE(relayed_at,''), COALESCE(progress,'')
 		 FROM queue WHERE status='relayed' AND COALESCE(relayed_at, queued_at) < ?`,
 		cutoff,
 	)
@@ -918,10 +946,21 @@ func (q *Queue) SelectStuckRelayed(now time.Time, maxAge time.Duration) ([]Timed
 	var stuck []TimedOutRelayed
 	for rows.Next() {
 		var t TimedOutRelayed
-		var relayedAt string
-		if err := rows.Scan(&t.ID, &t.URL, &t.Profile, &t.QueuedAt, &relayedAt); err != nil {
+		var relayedAt, progress string
+		if err := rows.Scan(&t.ID, &t.URL, &t.Profile, &t.QueuedAt, &relayedAt, &progress); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("select stuck scan: %w", err)
+		}
+		// Whisper inference of long videos is CPU-bound and can outlast maxAge;
+		// whisper-cli has its own deadline, so do not kill the row mid-transcription.
+		if progress == progressTranscribingAudio {
+			slog.Debug(
+				"relayed watchdog: skipping row with transcription in progress",
+				"event_type", "relayed_watchdog_skip_transcribing",
+				"id", t.ID,
+				"progress", progress,
+			)
+			continue
 		}
 		// Use relayed_at for AgeSecs when available; it reflects the most recent
 		// relay/requeue time and is more accurate for replayed rows.

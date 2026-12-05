@@ -92,6 +92,42 @@ var ytSubtitleTimeoutSecs = 30
 // subtitle extraction. Default 2; configurable via [server.youtube].max_retries. EPIC-109.
 var ytSubtitleMaxRetries = 2
 
+// ytRateLimitMaxRetries is the number of row-level retries allowed after YouTube
+// answers a subtitle download with HTTP 429. These retries are tracked in
+// queue.retry_count and are independent of ytSubtitleMaxRetries, so a rate
+// limit never consumes the yt_dlp_terminal_failed budget.
+const ytRateLimitMaxRetries = 5
+
+// ytRateLimitBaseDelay is the first 429 backoff; each further retry doubles it
+// (60s, 120s, 240s, 480s, 960s).
+const ytRateLimitBaseDelay = 60 * time.Second
+
+// Queue error_reason values for HTTP 429 handling. The first marks a row that
+// is pending a delayed retry; the second marks a row that stayed rate limited
+// past ytRateLimitMaxRetries.
+const (
+	errReasonYTRateLimited          = "yt_dlp_rate_limited"
+	errReasonYTRateLimitedExhausted = "yt_dlp_rate_limited_exhausted"
+)
+
+// progressTranscribingAudio is the queue progress value set while whisper-cli
+// runs. CPU-bound inference of long videos can legitimately outlast the relayed
+// watchdog max age, so the watchdog skips rows in this state.
+const progressTranscribingAudio = "transcribing_audio"
+
+// isYTRateLimited reports whether a yt-dlp failure was an HTTP 429 from YouTube.
+func isYTRateLimited(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "HTTP Error 429")
+}
+
+// ytRateLimitBackoff returns the retry delay for the nth (1-based) 429 retry.
+func ytRateLimitBackoff(attempt int) time.Duration {
+	if attempt < 1 {
+		attempt = 1
+	}
+	return ytRateLimitBaseDelay << (attempt - 1)
+}
+
 // ytSubtitleSem bounds concurrent yt-dlp subtitle invocations to at most
 // max_concurrency simultaneous jobs. Default cap=3; resized by initClaudeConfig
 // from [server.youtube].max_concurrency. EPIC-109.
@@ -673,7 +709,7 @@ func ytAudioFallback(ctx context.Context, ytPath, videoURL string, rowID int64, 
 
 	// Step 3: whisper transcribe.
 	if q != nil {
-		q.SetProgress(rowID, "transcribing_audio")
+		q.SetProgress(rowID, progressTranscribingAudio)
 	}
 	// EPIC-108 M2: dynamic deadline — max(duration×2, 900s); configurable via [server.whisper].timeout_secs.
 	deadlineSecs := whisperDeadlineSecs(meta.Duration, deps.WhisperTimeoutSecs)
@@ -749,6 +785,55 @@ func ytAudioFallback(ctx context.Context, ytPath, videoURL string, rowID int64, 
 	return transcript, meta, nil
 }
 
+// handleYTRateLimited re-queues a row whose subtitle download hit HTTP 429, using
+// the queue's retry_after scheduling (status=pending, error_reason=
+// yt_dlp_rate_limited). After ytRateLimitMaxRetries re-queues the row is failed
+// with yt_dlp_rate_limited_exhausted. Neither path touches yt_dlp_terminal_failed.
+func handleYTRateLimited(q *Queue, events *EventLogger, req *ShareRequest, videoURL string, cause error) {
+	rowID := req.QueueRowID
+	if q == nil {
+		return
+	}
+	retryCount := 0
+	if row, err := q.GetByID(rowID); err == nil && row != nil {
+		retryCount = row.RetryCount
+	}
+	if retryCount < ytRateLimitMaxRetries {
+		attempt := retryCount + 1
+		delay := ytRateLimitBackoff(attempt)
+		if err := q.EnqueueRateLimitedRetry(rowID, attempt, delay); err == nil {
+			slog.Warn(
+				errReasonYTRateLimited,
+				"event_type", errReasonYTRateLimited,
+				"row_id", rowID,
+				"attempt", attempt,
+				"max_attempts", ytRateLimitMaxRetries,
+				"retry_in_secs", int(delay.Seconds()),
+			)
+			if events != nil {
+				_ = events.Emit(errReasonYTRateLimited, map[string]interface{}{
+					"row_id": rowID, "url": videoURL, "attempt": attempt,
+					"retry_in_secs": int(delay.Seconds()),
+				})
+			}
+			return
+		}
+	}
+	slog.Warn(
+		errReasonYTRateLimitedExhausted,
+		"event_type", errReasonYTRateLimitedExhausted,
+		"row_id", rowID,
+		"error", cause,
+	)
+	if events != nil {
+		_ = events.Emit(errReasonYTRateLimitedExhausted, map[string]interface{}{
+			"row_id": rowID, "url": videoURL, "attempts": retryCount,
+		})
+	}
+	q.MarkFailedWithReason(rowID, errReasonYTRateLimitedExhausted)
+	enqueuePrefilterPush(q, req, errReasonYTRateLimitedExhausted)
+}
+
 // scoreYouTubeAsync runs the full YouTube transcription + scoring pipeline in a
 // goroutine. It mirrors processVoiceNoteAsync but uses yt-dlp for extraction
 // instead of ffmpeg/whisper. EPIC-009 M4. EPIC-090 M3/M4/M5.
@@ -798,6 +883,11 @@ func scoreYouTubeAsync(req ShareRequest, q *Queue, ytPath string, events *EventL
 	for attempt := 1; attempt <= *deps.SubtitleMaxRetries+1; attempt++ {
 		var subErr error
 		subtitleEvent, transcript, meta, subErr = extractYTSubtitles(ctx, ytPath, videoURL, rowID, events, serverConfig, deps)
+		if subtitleEvent == "yt_subtitles_ok" || subtitleEvent == "yt_no_subtitles" {
+			if q != nil {
+				q.ClearRateLimitRetries(rowID)
+			}
+		}
 		if subtitleEvent == "yt_subtitles_ok" {
 			goto subtitleReady
 		}
@@ -805,7 +895,13 @@ func scoreYouTubeAsync(req ShareRequest, q *Queue, ytPath string, events *EventL
 			break
 		}
 		// yt_dlp_failed — extractYTSubtitles already emitted the event.
-		_ = subErr
+		// HTTP 429 is transient: hand the row back to the replay loop with a long
+		// backoff instead of burning the fast-retry budget (which would only
+		// deepen the rate limit) or terminal-failing.
+		if isYTRateLimited(subErr) {
+			handleYTRateLimited(q, events, &req, videoURL, subErr)
+			return
+		}
 		if attempt > *deps.SubtitleMaxRetries {
 			slog.Warn(
 				"yt_dlp_terminal_failed",
