@@ -214,9 +214,12 @@ jobs:
             --entrypoint /usr/local/bin/yt-dlp \
             linkari-release-verify:local --version
           docker run --rm --platform linux/arm64 \
+            --entrypoint /usr/bin/ffmpeg \
+            linkari-release-verify:local -hide_banner -version
+          docker run --rm --platform linux/arm64 \
             --entrypoint /linkari \
             linkari-release-verify:local --help
-          echo "verified: yt-dlp runs and the linkari binary loads"
+          echo "verified: yt-dlp, ffmpeg, and the linkari binary all run"
 
   apk-repo:
     needs: release

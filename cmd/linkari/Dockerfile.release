@@ -15,6 +15,13 @@
 #   in the k3s deployment). Installing yt-dlp into the Python slim base
 #   guarantees a complete, self-consistent runtime for a Python tool.
 #
+# Why ffmpeg is required:
+#   The subtitle pipeline runs `yt-dlp --convert-subs srt`, and the subtitle
+#   conversion stage is ffmpeg-backed. Without ffmpeg yt-dlp exits 1 with
+#   `ERROR: Preprocessing: ffmpeg not found` and writes only .vtt (observed on
+#   v0.2.81), so the pipeline never finds the .srt it looks for. ffmpeg is also
+#   what InvokeFFmpeg needs for the audio/whisper fallback path.
+#
 # yt-dlp goes stale fast and YouTube starts returning HTTP 403 to old builds
 # (see cmd_doctor.go ytdlpReleasesURL), so the default install tracks the
 # newest release at build time. Pin YTDLP_VERSION to freeze a build.
@@ -22,10 +29,10 @@
 FROM python:3.12-slim-bookworm
 
 # ca-certificates: yt-dlp needs a trust store for the HTTPS calls to YouTube.
-# ffmpeg is intentionally NOT installed here: subtitle extraction does not
-# need it, and the audio/whisper fallback path is tracked separately.
+# ffmpeg: required by `--convert-subs srt` (subtitle pipeline) and by the
+# audio/whisper fallback path.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 ARG YTDLP_VERSION=
@@ -35,9 +42,10 @@ RUN set -eux; \
     else \
       pip install --no-cache-dir --upgrade yt-dlp; \
     fi; \
-    # Fail the build here if the binary cannot actually run, rather than
+    # Fail the build here if the tools cannot actually run, rather than
     # shipping an image that dies at first use.
-    /usr/local/bin/yt-dlp --version
+    /usr/local/bin/yt-dlp --version; \
+    ffmpeg -hide_banner -version | head -n 1
 
 # yt-dlp is a PyInstaller-style launcher that unpacks/caches under $TMPDIR and
 # $HOME. The k8s deployment mounts an emptyDir at /tmp and the server also
