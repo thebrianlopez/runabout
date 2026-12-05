@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -129,9 +130,10 @@ func TestYouTubeDelegation_CT4_ExchangeFailed(t *testing.T) {
 	})
 	assert.Equal(t, http.StatusBadGateway, rr.Code)
 
-	var resp map[string]string
+	var resp map[string]interface{}
 	require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
 	assert.Equal(t, "token_exchange_failed", resp["error"])
+	assert.Equal(t, true, resp["retryable"])
 	assert.Contains(t, resp["detail"], "invalid_grant")
 }
 
@@ -171,6 +173,69 @@ func TestYouTubeDelegation_CT11_NoRefreshToken_NoSlot_ExchangeFailed(t *testing.
 	})
 	assert.Equal(t, http.StatusBadGateway, rr.Code)
 	assert.Contains(t, rr.Body.String(), "token_exchange_failed")
+}
+
+// CT-12..CT-15: F-A error taxonomy. classifyTokenExchangeError maps Google
+// error bodies to machine-readable classes.
+func TestYouTubeDelegation_CT12_RaptRequired_ReauthRequired(t *testing.T) {
+	body := `{"error":"invalid_grant","error_description":"reauth related error (rapt_required)","error_subtype":"rapt_required"}`
+	err := fmt.Errorf("google token endpoint 400: %s", body)
+	f := classifyTokenExchangeError(err)
+	assert.Equal(t, 409, f.status)
+	assert.Equal(t, "reauth_required", f.errorClass)
+	assert.False(t, f.retryable)
+}
+
+func TestYouTubeDelegation_CT13_AccessNotConfigured_OrgPolicyBlocked(t *testing.T) {
+	body := `{"error":"access_not_configured","error_description":"You can't access this app until an admin reviews access"}`
+	err := fmt.Errorf("google token endpoint 400: %s", body)
+	f := classifyTokenExchangeError(err)
+	assert.Equal(t, 403, f.status)
+	assert.Equal(t, "org_policy_blocked", f.errorClass)
+	assert.False(t, f.retryable)
+}
+
+func TestYouTubeDelegation_CT14_InvalidGrant_Plain(t *testing.T) {
+	body := `{"error":"invalid_grant","error_description":"Bad Request"}`
+	err := fmt.Errorf("google token endpoint 400: %s", body)
+	f := classifyTokenExchangeError(err)
+	assert.Equal(t, 400, f.status)
+	assert.Equal(t, "invalid_grant", f.errorClass)
+}
+
+func TestYouTubeDelegation_CT15_UnmappedError_Stays502(t *testing.T) {
+	f := classifyTokenExchangeError(errors.New("google 400: invalid_grant"))
+	assert.Equal(t, 502, f.status)
+	assert.Equal(t, "token_exchange_failed", f.errorClass)
+	assert.True(t, f.retryable)
+	assert.Contains(t, f.detail, "invalid_grant")
+}
+
+func TestYouTubeDelegation_CT17_TransportError_Stays502(t *testing.T) {
+	f := classifyTokenExchangeError(errors.New("token exchange request: connection refused"))
+	assert.Equal(t, 502, f.status)
+	assert.Equal(t, "token_exchange_failed", f.errorClass)
+	assert.True(t, f.retryable)
+}
+
+// Handler-level taxonomy check: reauth_required surfaces as 409 with
+// error_class and retryable fields (legacy HTTP-status clients still work).
+func TestYouTubeDelegation_CT16_HandlerClassifiedResponse(t *testing.T) {
+	body := `{"error":"invalid_grant","error_description":"reauth related error (rapt_required)","error_subtype":"rapt_required"}`
+	exchanger := &fakeAuthCodeExchanger{err: fmt.Errorf("google token endpoint 400: %s", body)}
+	srv, session, _ := setupDelegationServer(t, exchanger)
+
+	rr := postYouTubeAuth(t, srv, session, map[string]string{
+		"server_auth_code": "code-ct16",
+		"slot":             "personal",
+	})
+	assert.Equal(t, http.StatusConflict, rr.Code)
+
+	var resp map[string]interface{}
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
+	assert.Equal(t, "token_exchange_failed", resp["error"])
+	assert.Equal(t, "reauth_required", resp["error_class"])
+	assert.Equal(t, false, resp["retryable"])
 }
 
 // CT-5: token stored via handler is retrievable via GetYouTubeSlotToken.

@@ -99,6 +99,61 @@ func (g *googleAuthCodeExchanger) Exchange(ctx context.Context, code, clientID, 
 // refresh_token because Google already issued one for this user+client.
 var errNoRefreshToken = errors.New("token exchange returned no refresh_token")
 
+// tokenExchangeFailure is the classified outcome of a failed token exchange.
+// F-A (EPIC-278): Google errors are mapped to machine-readable classes so
+// the Android client can act on them instead of parsing a raw 502 body.
+type tokenExchangeFailure struct {
+	status     int
+	errorClass string
+	retryable  bool
+	detail     string
+}
+
+// classifyTokenExchangeError maps an exchanger error to a failure class.
+// Errors from googleAuthCodeExchanger carry "google token endpoint <status>:
+// <body>"; transport errors carry no status prefix and default to 502.
+func classifyTokenExchangeError(err error) tokenExchangeFailure {
+	unmapped := tokenExchangeFailure{
+		status:     http.StatusBadGateway,
+		errorClass: "token_exchange_failed",
+		retryable:  true,
+		detail:     err.Error(),
+	}
+	msg := err.Error()
+	brace := strings.IndexByte(msg, '{')
+	if !strings.HasPrefix(msg, "google token endpoint 4") || brace < 0 {
+		return unmapped
+	}
+	var body struct {
+		GoogleError      string `json:"error"`
+		ErrorSubtype     string `json:"error_subtype"`
+		ErrorDescription string `json:"error_description"`
+	}
+	if jerr := json.Unmarshal([]byte(msg[brace:]), &body); jerr != nil {
+		return unmapped
+	}
+	base := tokenExchangeFailure{
+		status:     http.StatusBadRequest,
+		errorClass: "invalid_grant",
+		retryable:  false,
+		detail:     body.ErrorDescription,
+	}
+	switch body.GoogleError {
+	case "invalid_grant":
+		if body.ErrorSubtype == "rapt_required" || strings.Contains(body.ErrorDescription, "rapt_required") {
+			base.status = http.StatusConflict
+			base.errorClass = "reauth_required"
+		}
+		return base
+	case "access_not_configured":
+		base.status = http.StatusForbidden
+		base.errorClass = "org_policy_blocked"
+		return base
+	default:
+		return unmapped
+	}
+}
+
 // youTubeAuthRequest is the JSON body for POST /auth/youtube.
 type youTubeAuthRequest struct {
 	ServerAuthCode string `json:"server_auth_code"`
@@ -176,14 +231,20 @@ func (s *Server) handleYouTubeAuth(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		// stage=exchange_failed is the Google side failing; the auth code was
-		// delivered and non-empty, so client consent succeeded.
+		// delivered and non-empty, so client consent succeeded. F-A: classify
+		// the Google error so clients can act on error_class + retryable.
+		failure := classifyTokenExchangeError(err)
 		slog.ErrorContext(ctx, "youtube_delegation_exchange_failed",
-			"slot", slot, "user_id", userID, "detail", err.Error())
+			"slot", slot, "user_id", userID,
+			"error_class", failure.errorClass, "http_status", failure.status,
+			"detail", failure.detail)
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadGateway)
-		json.NewEncoder(w).Encode(map[string]string{
-			"error":  "token_exchange_failed",
-			"detail": err.Error(),
+		w.WriteHeader(failure.status)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error":       "token_exchange_failed",
+			"error_class": failure.errorClass,
+			"retryable":   failure.retryable,
+			"detail":      failure.detail,
 		})
 		return
 	}
