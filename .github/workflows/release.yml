@@ -198,9 +198,11 @@ jobs:
             ${{ secrets.ECR_REGISTRY }}/linkari:latest
 
       # Guard: the YouTube pipeline shells out to yt-dlp. A release image
-      # without it silently dead-letters every YouTube share
+      # without a runnable binary silently dead-letters every YouTube share
       # (yt_dlp_terminal_failed), so fail the release instead of shipping it.
-      - name: Verify image ships yt-dlp
+      # Each check is its own command so a non-zero exit fails the step; a
+      # failure nested in a command substitution would be swallowed.
+      - name: Verify image ships a runnable yt-dlp
         run: |
           docker buildx build \
             --platform linux/arm64 \
@@ -208,12 +210,13 @@ jobs:
             --tag linkari-release-verify:local \
             --load \
             /tmp/linkari-bin
-          echo "yt-dlp: $(docker run --rm --platform linux/arm64 \
-            --entrypoint /usr/local/bin/yt-dlp \
-            linkari-release-verify:local --version)"
           docker run --rm --platform linux/arm64 \
-            --entrypoint /linkari linkari-release-verify:local --help >/dev/null \
-            && echo "linkari binary: ok"
+            --entrypoint /usr/local/bin/yt-dlp \
+            linkari-release-verify:local --version
+          docker run --rm --platform linux/arm64 \
+            --entrypoint /linkari \
+            linkari-release-verify:local --help
+          echo "verified: yt-dlp runs and the linkari binary loads"
 
   apk-repo:
     needs: release
