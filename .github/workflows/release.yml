@@ -202,7 +202,7 @@ jobs:
       # (yt_dlp_terminal_failed), so fail the release instead of shipping it.
       # Each check is its own command so a non-zero exit fails the step; a
       # failure nested in a command substitution would be swallowed.
-      - name: Verify image ships a runnable yt-dlp
+      - name: Verify image ships runnable yt-dlp, ffmpeg, and whisper-cli
         run: |
           docker buildx build \
             --platform linux/arm64 \
@@ -216,10 +216,16 @@ jobs:
           docker run --rm --platform linux/arm64 \
             --entrypoint /usr/bin/ffmpeg \
             linkari-release-verify:local -hide_banner -version
+          # whisper-cli backs the YouTube audio fallback (runWhisperCLI). Only
+          # the binary is checked: the ggml model (~1.5GB) is deliberately not
+          # in the image; it lives on a PVC mounted at /data.
+          docker run --rm --platform linux/arm64 \
+            --entrypoint /usr/local/bin/whisper-cli \
+            linkari-release-verify:local --help
           docker run --rm --platform linux/arm64 \
             --entrypoint /linkari \
             linkari-release-verify:local --help
-          echo "verified: yt-dlp, ffmpeg, and the linkari binary all run"
+          echo "verified: yt-dlp, ffmpeg, whisper-cli, and the linkari binary all run"
 
   apk-repo:
     needs: release

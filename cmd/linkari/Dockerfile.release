@@ -25,15 +25,68 @@
 # yt-dlp goes stale fast and YouTube starts returning HTTP 403 to old builds
 # (see cmd_doctor.go ytdlpReleasesURL), so the default install tracks the
 # newest release at build time. Pin YTDLP_VERSION to freeze a build.
+#
+# Why whisper-cli is included:
+#   When a YouTube video has no subtitles, the audio fallback path
+#   (runWhisperCLI in server_score.go) downloads audio, converts it with
+#   ffmpeg, and shells out to a bare `whisper-cli` (PATH lookup) with
+#   `--model <path> --file <wav> --no-timestamps --output-txt`. Without the
+#   binary the pod fails with `whisper-cli: executable file not found in
+#   $PATH` and the row retries forever.
+#
+# Why it is compiled from source (builder stage below):
+#   The prebuilt whisper-cli on pkg.blo.la is an Alpine/musl build and cannot
+#   run on this Debian/glibc base. Pin WHISPERCPP_VERSION to bump it.
+#   -DGGML_NATIVE=OFF keeps the codegen portable instead of tuned to the
+#   build host's CPU.
+#
+# Why libgomp1 is installed in the runtime stage:
+#   whisper.cpp/ggml is built with OpenMP and links libgomp dynamically.
+#
+# Why the model is deliberately NOT in the image:
+#   ggml-large-v3-turbo.bin is ~1.5GB. It lives on a k8s PVC mounted at
+#   /data (models under /data/whisper), not in the image.
 
+# --- whisper.cpp builder ----------------------------------------------------
+FROM debian:bookworm-slim AS whisper-builder
+
+ARG WHISPERCPP_VERSION=v1.9.6
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential cmake git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Build only the whisper-cli target (no examples/tests/server). Static
+# libwhisper/libggml (BUILD_SHARED_LIBS=OFF) so the binary is a single file
+# that only needs libgomp/libstdc++/libc at runtime.
+RUN set -eux; \
+    git clone --depth 1 --branch "${WHISPERCPP_VERSION}" \
+        https://github.com/ggml-org/whisper.cpp.git /src/whisper.cpp; \
+    cd /src/whisper.cpp; \
+    cmake -B build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DGGML_NATIVE=OFF \
+        -DBUILD_SHARED_LIBS=OFF \
+        -DWHISPER_BUILD_TESTS=OFF \
+        -DWHISPER_BUILD_SERVER=OFF; \
+    cmake --build build --config Release --target whisper-cli -j"$(nproc)"; \
+    install -m 0755 build/bin/whisper-cli /usr/local/bin/whisper-cli; \
+    # Fail the build here if the binary cannot run in the builder.
+    /usr/local/bin/whisper-cli --help >/dev/null
+
+# --- runtime ----------------------------------------------------------------
 FROM python:3.12-slim-bookworm
 
 # ca-certificates: yt-dlp needs a trust store for the HTTPS calls to YouTube.
 # ffmpeg: required by `--convert-subs srt` (subtitle pipeline) and by the
 # audio/whisper fallback path.
+# libgomp1: OpenMP runtime that whisper-cli links against.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
+    && apt-get install -y --no-install-recommends ca-certificates ffmpeg libgomp1 \
     && rm -rf /var/lib/apt/lists/*
+
+COPY --from=whisper-builder /usr/local/bin/whisper-cli /usr/local/bin/whisper-cli
 
 ARG YTDLP_VERSION=
 RUN set -eux; \
@@ -45,7 +98,9 @@ RUN set -eux; \
     # Fail the build here if the tools cannot actually run, rather than
     # shipping an image that dies at first use.
     /usr/local/bin/yt-dlp --version; \
-    ffmpeg -hide_banner -version | head -n 1
+    ffmpeg -hide_banner -version | head -n 1; \
+    # Runtime-stage check: catches missing shared libs (e.g. libgomp1).
+    /usr/local/bin/whisper-cli --help >/dev/null
 
 # yt-dlp is a PyInstaller-style launcher that unpacks/caches under $TMPDIR and
 # $HOME. The k8s deployment mounts an emptyDir at /tmp and the server also
