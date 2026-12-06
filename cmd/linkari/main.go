@@ -104,7 +104,6 @@ func serveCmd() *cobra.Command {
 		jiraAPIUsername string
 		jiraAPIPassword string
 		jiraDomain      string
-		pagerDutyToken  string
 		debug           bool
 		firebaseSA      string
 		queueDB         string
@@ -256,7 +255,7 @@ Configuration via flags, environment variables, or server.yaml:
 			jiraToken, _ = resolveField("jira_token", jiraToken, os.Getenv("LINKARI_JIRA_TOKEN"), "",
 				func(s *ServerConfig) string { return s.JiraToken })
 
-			// Outbound Jira API + PagerDuty credentials (linkari/jira-webhook secret).
+			// Outbound Jira API credentials (linkari/jira-webhook secret).
 			// All optional  -  empty = integration disabled.
 			jiraAPIUsername, _ = resolveField("atlassian_email", "", os.Getenv("LINKARI_ATLASSIAN_EMAIL"), "",
 				func(s *ServerConfig) string { return s.JiraAPIUsername })
@@ -264,8 +263,6 @@ Configuration via flags, environment variables, or server.yaml:
 				func(s *ServerConfig) string { return s.JiraAPIPassword })
 			jiraDomain, _ = resolveField("jira_domain", "", os.Getenv("LINKARI_JIRA_DOMAIN"), "",
 				func(s *ServerConfig) string { return s.JiraDomain })
-			pagerDutyToken, _ = resolveField("pagerduty_token", "", os.Getenv("LINKARI_PAGERDUTY_TOKEN"), "",
-				func(s *ServerConfig) string { return s.PagerDutyToken })
 
 			if envPort := os.Getenv("LINKARI_PORT"); envPort != "" && !cmd.Flags().Changed("port") {
 				fmt.Sscanf(envPort, "%d", &port)
@@ -560,7 +557,6 @@ Configuration via flags, environment variables, or server.yaml:
 			srv.jiraAPIUsername = jiraAPIUsername
 			srv.jiraAPIPassword = jiraAPIPassword
 			srv.jiraDomain = jiraDomain
-			srv.pagerDutyToken = pagerDutyToken
 			srv.notifyMinScore = notifyMinScore
 			// EPIC-061: heuristic override is always on  -  auto-profile
 			// actions require domain heuristics for profile classification.

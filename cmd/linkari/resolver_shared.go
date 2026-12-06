@@ -28,7 +28,7 @@ type SecretResolution struct {
 }
 
 // resolveAllSecrets resolves token, firebase_sa, jira_token,
-// atlassian_email, atlassian_api_token, jira_domain, and pagerduty_token
+// atlassian_email, atlassian_api_token, and jira_domain
 // using flag-only overrides on top of the already-expanded ServerConfig values.
 // Environment variables are checked as a fallback for any field that is still
 // empty after TOML loading (covers the case where config.toml is absent).
@@ -71,11 +71,6 @@ func resolveAllSecrets(cfg *ServerConfig) []SecretResolution {
 			field:  "jira_domain",
 			env:    os.Getenv("LINKARI_JIRA_DOMAIN"),
 			yamlFn: func(s *ServerConfig) string { return s.JiraDomain },
-		},
-		{
-			field:  "pagerduty_token",
-			env:    os.Getenv("LINKARI_PAGERDUTY_TOKEN"),
-			yamlFn: func(s *ServerConfig) string { return s.PagerDutyToken },
 		},
 	}
 

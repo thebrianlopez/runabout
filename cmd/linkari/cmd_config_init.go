@@ -66,14 +66,10 @@ notify_on_prefilter_skip = true
 # Credentials for outbound Jira REST API calls.
 # All fields below are sourced from the same SM secret with JSON key selectors (#field).
 # Break-glass: use literal values or LINKARI_ATLASSIAN_EMAIL / LINKARI_ATLASSIAN_API_TOKEN /
-#              LINKARI_JIRA_DOMAIN / LINKARI_PAGERDUTY_TOKEN env vars.
+#              LINKARI_JIRA_DOMAIN env vars.
 atlassian_email     = "secretsmanager://linkari/jira-webhook#ATLASSIAN_EMAIL"
 atlassian_api_token = "secretsmanager://linkari/jira-webhook#ATLASSIAN_API_TOKEN"
 jira_domain         = "secretsmanager://linkari/jira-webhook#JIRA_DOMAIN"
-
-# --- PagerDuty ---
-
-pagerduty_token = "secretsmanager://linkari/jira-webhook#PAGERDUTY_API_TOKEN"
 
 # --- Domain API clients ---
 # These fields are read directly from the config struct (not through the

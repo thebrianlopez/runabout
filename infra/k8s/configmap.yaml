@@ -35,7 +35,6 @@ data:
       atlassian_api_token: secretsmanager://linkari/jira-webhook#ATLASSIAN_API_TOKEN
       atlassian_confluence_token: secretsmanager://linkari/jira-webhook#ATLASSIAN_API_TOKEN
       jira_domain: secretsmanager://linkari/jira-webhook#JIRA_DOMAIN
-      pagerduty_token: secretsmanager://linkari/jira-webhook#PAGERDUTY_API_TOKEN
       port: 8080
       server_url: ""
       queue_db: /var/lib/linkari/queue.db

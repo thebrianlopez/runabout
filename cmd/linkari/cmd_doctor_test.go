@@ -39,7 +39,6 @@ func newDoctorCmdForTest(t *testing.T, tmpDir string, extraArgs []string) (*byte
 	t.Setenv("LINKARI_ATLASSIAN_EMAIL", "")
 	t.Setenv("LINKARI_ATLASSIAN_API_TOKEN", "")
 	t.Setenv("LINKARI_JIRA_DOMAIN", "")
-	t.Setenv("LINKARI_PAGERDUTY_TOKEN", "")
 
 	return newDoctorCmdForTestWith(t, tmpDir, extraArgs, doctorDeps{})
 }
@@ -357,7 +356,6 @@ func TestDoctor_AllChecksPresent(t *testing.T) {
 		"atlassian_email = \"user@example.com\"\n" +
 		"atlassian_api_token = \"test-password\"\n" +
 		"jira_domain = \"test.atlassian.net\"\n" +
-		"pagerduty_token = \"pd-test-token\"\n" +
 		"log_file = \"" + filepath.Join(dir, "linkari.log") + "\"\n"
 	if err := os.WriteFile(tomlPath, []byte(content), 0o600); err != nil {
 		t.Fatalf("write config.toml: %v", err)
@@ -380,7 +378,7 @@ func TestDoctor_AllChecksPresent(t *testing.T) {
 
 	required := []string{
 		"config_toml", "token", "firebase_sa", "jira_token",
-		"atlassian_email", "atlassian_api_token", "jira_domain", "pagerduty_token",
+		"atlassian_email", "atlassian_api_token", "jira_domain",
 		"xdg_config_dir", "xdg_cache_dir", "xdg_state_dir",
 		"ingress_mode", "firebase_sa_cache", "log_file",
 		"ffmpeg", "ytdlp", "whisper_cli",

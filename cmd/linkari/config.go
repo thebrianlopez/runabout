@@ -56,7 +56,7 @@ func (s ServerConfig) IsZero() bool {
 	return s.Port == 0 && s.Token == "" && s.QueueDB == "" && s.DataDir == "" && s.FirebaseSA == "" &&
 		s.LogFile == "" && s.Shell == "" && s.ShellArgs == "" && s.NotifyMinScore == 0 &&
 		s.ServerURL == "" && !s.Debug &&
-		s.JiraAPIUsername == "" && s.JiraAPIPassword == "" && s.JiraDomain == "" && s.PagerDutyToken == "" &&
+		s.JiraAPIUsername == "" && s.JiraAPIPassword == "" && s.JiraDomain == "" &&
 		len(s.Push.DigestThrottle) == 0 && s.Push.DigestThrottleDefault.D == 0 &&
 		s.RelayedWatchdogInterval.D == 0 && s.RelayedWatchdogMaxAge.D == 0 &&
 		s.SnapshotInterval.D == 0 && s.SnapshotPath == "" &&
@@ -458,7 +458,6 @@ type ServerConfig struct {
 	JiraAPIUsername          string   `toml:"atlassian_email"`             // ${secretsmanager:linkari/jira-webhook#ATLASSIAN_EMAIL} or literal
 	JiraAPIPassword          string   `toml:"atlassian_api_token"`         // ${secretsmanager:linkari/jira-webhook#ATLASSIAN_API_TOKEN} or literal
 	JiraDomain               string   `toml:"jira_domain"`                 // ${secretsmanager:linkari/jira-webhook#JIRA_DOMAIN} or literal
-	PagerDutyToken           string   `toml:"pagerduty_token"`             // ${secretsmanager:linkari/jira-webhook#PAGERDUTY_API_TOKEN} or literal
 	GitHubToken              string   `toml:"github_token"`                // ${secretsmanager:linkari/github-pat} or literal PAT
 	GoogleServiceAccountPath string   `toml:"google_service_account_path"` // path to service account JSON; ${secretsmanager:...} writes to cache dir
 	AtlassianConfluenceToken string   `toml:"atlassian_confluence_token"`  // ${secretsmanager:linkari/confluence-token} or literal

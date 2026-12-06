@@ -44,7 +44,6 @@ import (
 		atlassian_api_token       = "secretsmanager://\(#config.server.smPrefix)/jira-webhook#ATLASSIAN_API_TOKEN"
 		atlassian_confluence_token = "secretsmanager://\(#config.server.smPrefix)/jira-webhook#ATLASSIAN_API_TOKEN"
 		jira_domain               = "secretsmanager://\(#config.server.smPrefix)/jira-webhook#JIRA_DOMAIN"
-		pagerduty_token           = "secretsmanager://\(#config.server.smPrefix)/jira-webhook#PAGERDUTY_API_TOKEN"
 		port       = \(#config.service.port)
 		server_url = ""
 		queue_db   = "/var/lib/linkari/queue.db"

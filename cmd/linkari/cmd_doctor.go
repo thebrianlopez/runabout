@@ -357,7 +357,6 @@ Checks:
   atlassian_email  -  Atlassian email resolvable (optional)
   atlassian_api_token  -  Atlassian API token resolvable (optional)
   jira_domain        -  Jira domain resolvable (optional)
-  pagerduty_token    -  PagerDuty API token resolvable (optional)
   aws_identity      -  AWS STS caller identity (only when SM URIs present)
   xdg_config_dir    -  ~/.config/linkari/ exists and is writable
   xdg_cache_dir     -  ~/.cache/linkari/ exists and is writable

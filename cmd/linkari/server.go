@@ -248,7 +248,6 @@ type Server struct {
 	jiraAPIUsername string // outbound Jira API username (from linkari/jira-webhook secret)
 	jiraAPIPassword string // outbound Jira API password
 	jiraDomain      string // e.g. "xxx.atlassian.net"
-	pagerDutyToken  string // PagerDuty API token
 	router          *Router
 	queue           *Queue
 	// ytListDeps carries YouTube Data API list dependencies for the sync
