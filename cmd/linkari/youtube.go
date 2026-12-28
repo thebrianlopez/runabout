@@ -74,6 +74,24 @@ func ytdlpExitDetail(err error) string {
 // Overridden by ServerConfig.YouTube.SubtitleLangs via initClaudeConfig().
 var ytSubtitleLangs = "en.*,en"
 
+// ytCookiesFile is the yt-dlp --cookies path (EPIC-279). Empty omits the flag.
+var ytCookiesFile string
+
+// ytdlpCookieArgs returns the --cookies args for the configured file, or nil.
+func ytdlpCookieArgs() []string { return cookieArgsFor(ytCookiesFile) }
+
+func cookieArgsFor(file string) []string {
+	if file == "" {
+		return nil
+	}
+	return []string{"--cookies", file}
+}
+
+// ytdlpArgs prepends cookie args to args.
+func ytdlpArgs(args ...string) []string {
+	return append(ytdlpCookieArgs(), args...)
+}
+
 // ytTimeoutSeconds is the yt-dlp extraction timeout in seconds. Defaults to 30.
 // Overridden by ServerConfig.YouTube.TimeoutSeconds via initClaudeConfig().
 var ytTimeoutSeconds = 30
@@ -480,15 +498,17 @@ func runYtdlpExtract(ctx context.Context, ytdlpPath, videoURL string) (transcrip
 	outTemplate := filepath.Join(tmpDir, "%(id)s.%(ext)s")
 	cmd := exec.CommandContext(
 		ctx, ytdlpPath,
-		"--skip-download",
-		"--write-subs",
-		"--write-auto-subs",
-		"--sub-langs", langs,
-		"--convert-subs", "srt",
-		"--no-playlist",
-		"--print-json",
-		"-o", outTemplate,
-		videoURL,
+		ytdlpArgs(
+			"--skip-download",
+			"--write-subs",
+			"--write-auto-subs",
+			"--sub-langs", langs,
+			"--convert-subs", "srt",
+			"--no-playlist",
+			"--print-json",
+			"-o", outTemplate,
+			videoURL,
+		)...,
 	)
 
 	jsonOut, runErr := cmd.Output()
@@ -592,11 +612,13 @@ func runYtdlpAudioDownload(ctx context.Context, ytdlpPath, videoURL string) (aud
 	outTemplate := filepath.Join(tmpDir, "%(id)s.%(ext)s")
 	cmd := exec.CommandContext(
 		dlCtx, ytdlpPath,
-		"--format", "bestaudio[ext=m4a]/bestaudio",
-		"--no-playlist",
-		"--print-json",
-		"-o", outTemplate,
-		videoURL,
+		ytdlpArgs(
+			"--format", "bestaudio[ext=m4a]/bestaudio",
+			"--no-playlist",
+			"--print-json",
+			"-o", outTemplate,
+			videoURL,
+		)...,
 	)
 
 	jsonOut, runErr := cmd.Output()

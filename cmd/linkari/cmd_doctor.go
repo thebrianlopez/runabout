@@ -675,6 +675,15 @@ Exit code: 0 if all checks are ✓ or ⚠; 1 if any check is ✗.`,
 				}
 			}
 
+			// --- Check: yt-dlp cookies (EPIC-279) ---
+			{
+				cookies := ""
+				if serverCfg != nil {
+					cookies = serverCfg.YouTube.CookiesFile
+				}
+				addCheck(ytdlpCookiesCheck(cookies))
+			}
+
 			// --- Check: ffmpeg binary (EPIC-003 M2) ---
 			{
 				ffPath := "ffmpeg"
@@ -1280,4 +1289,15 @@ func checkK8sVolume(dir string) []doctorCheck {
 	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 	checks = append(checks, okCheck("k8s_single_writer", fmt.Sprintf("%s single-writer lock available", dir)))
 	return checks
+}
+
+// ytdlpCookiesCheck reports cookie configuration state (EPIC-279).
+func ytdlpCookiesCheck(cookiesFile string) doctorCheck {
+	if cookiesFile == "" {
+		return warnCheck("ytdlp_cookies", "cookies_file not set  -  YouTube now requires cookies for yt-dlp (bot check); set [server.youtube] cookies_file")
+	}
+	if _, err := os.Stat(cookiesFile); err != nil {
+		return warnCheck("ytdlp_cookies", fmt.Sprintf("cookies_file %q not readable: %v", cookiesFile, err))
+	}
+	return okCheck("ytdlp_cookies", cookiesFile)
 }

@@ -546,6 +546,9 @@ func initClaudeConfig(cfg *ServerConfig) {
 	if cfg != nil && cfg.YouTube.SubtitleLangs != "" {
 		ytSubtitleLangs = cfg.YouTube.SubtitleLangs
 	}
+	if cfg != nil {
+		ytCookiesFile = cfg.YouTube.CookiesFile
+	}
 	if cfg != nil && cfg.YouTube.TimeoutSeconds > 0 {
 		ytTimeoutSeconds = cfg.YouTube.TimeoutSeconds
 	}

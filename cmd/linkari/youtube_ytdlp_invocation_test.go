@@ -43,9 +43,12 @@ func TestYTDLPGuard_SubtitleExtractionMustNotUseDumpJSON(t *testing.T) {
 			return true
 		}
 		for _, arg := range call.Args {
-			if lit, ok := arg.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				args = append(args, strings.Trim(lit.Value, `"`))
-			}
+			ast.Inspect(arg, func(m ast.Node) bool {
+				if lit, ok := m.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					args = append(args, strings.Trim(lit.Value, `"`))
+				}
+				return true
+			})
 		}
 		return true
 	})

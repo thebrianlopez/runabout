@@ -103,6 +103,7 @@ type YouTubeConfig struct {
 	SubtitleTimeoutSecs int    `toml:"subtitle_timeout_secs"` // EPIC-109: wall-clock deadline for F1 subtitle extraction (default: 30)
 	MaxConcurrency      int    `toml:"max_concurrency"`       // EPIC-109: max concurrent yt-dlp subtitle jobs (default: 3)
 	MaxRetries          int    `toml:"max_retries"`           // EPIC-109: dead-letter retry limit for yt_dlp_failed (default: 2)
+	CookiesFile         string `toml:"cookies_file"`          // EPIC-279: yt-dlp --cookies path (default: empty = flag omitted)
 
 	// EPIC-098 F3: sub-behavior toggles for YouTube sources
 	// AutoEnqueue gates queue.Enqueue() calls; Transcribe gates Whisper audio fallback
