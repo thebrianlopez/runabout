@@ -219,6 +219,9 @@ Configuration via flags, environment variables, or server.yaml:
 				slog.Debug("youtube_config_defaults_applied", "reason", "all_flags_zero")
 			}
 
+			// EPIC-279 M1b: serve path must wire the yt-dlp cookies file too.
+			applyYouTubeCookies(serverFileCfg)
+
 			// err is used throughout this function for assignment without :=.
 			var err error
 

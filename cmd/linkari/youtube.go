@@ -78,6 +78,18 @@ var ytSubtitleLangs = "en.*,en"
 var ytCookiesFile string
 
 // ytdlpCookieArgs returns the --cookies args for the configured file, or nil.
+// applyYouTubeCookies wires the configured cookies file (EPIC-279 M1b).
+func applyYouTubeCookies(cfg *ServerConfig) {
+	ytCookiesFile = youTubeCookiesPath(cfg)
+}
+
+func youTubeCookiesPath(cfg *ServerConfig) string {
+	if cfg == nil {
+		return ""
+	}
+	return cfg.YouTube.CookiesFile
+}
+
 func ytdlpCookieArgs() []string { return cookieArgsFor(ytCookiesFile) }
 
 func cookieArgsFor(file string) []string {
